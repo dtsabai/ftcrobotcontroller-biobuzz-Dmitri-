@@ -98,7 +98,7 @@ public class Vision {
 
         // Register tunable parameters (ignored by WebInterface if called after the server starts).
         if (web != null) {
-            web.addParameter(P_CAM_HEIGHT, 10.0, 40.0, 0.0);      // TODO: measure camera height above floor
+            web.addParameter(P_CAM_HEIGHT, 12.0, 40.0, 0.0);      // measured: lens ~12 in above floor
             web.addParameter(P_CAM_PITCH_UP, 0.0, 60.0, -30.0);   // camera tilt UP from horizontal, degrees
             web.addParameter(P_FX, 0.0, 2000.0, 0.0);             // 0 = use SDK default calibration
             web.addParameter(P_FY, 0.0, 2000.0, 0.0);
@@ -277,7 +277,7 @@ public class Vision {
         double forward = y * cos - z * sin;
         double up = y * sin + z * cos;
         c.horizDistIn = Math.hypot(d.ftcPose.x, forward);
-        c.heightIn = up + param(P_CAM_HEIGHT, 10.0);
+        c.heightIn = up + param(P_CAM_HEIGHT, 12.0);
         return c;
     }
 
