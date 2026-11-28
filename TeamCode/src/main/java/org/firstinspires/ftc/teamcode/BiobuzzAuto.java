@@ -102,25 +102,27 @@ public class BiobuzzAuto extends LinearOpMode {
                 backRightDrive, new PIDController(0.02, 0.001, 0.001));
         driveController.init();
 
-        // Keep the vision pipeline live during init so the driver can see what the camera sees.
-        while (opModeInInit()) {
-            vision.update();
-            telemetry.addData("target", vision.getTargetName());
-            telemetry.addData("target fresh", vision.hasFreshTarget());
-            telemetry.addData("bearing deg", String.format(Locale.US, "%.1f", vision.getBearingDeg()));
-            telemetry.addData("clusters seen", vision.getClusterNamesSeen());
-            telemetry.addData("camera exposure", vision.getExposureStatus());
-            telemetry.update();
-            sleep(20);
-        }
-
-        waitForStart();
-
-        turret.center();
-        phase = Phase.FIRE;
-        phaseTimer.reset();
-
+        // Everything from here on is covered by the finally cleanup, including STOP during init.
+        // All objects used in finally are created above, before this point.
         try {
+            // Keep the vision pipeline live during init so the driver can see what the camera sees.
+            while (opModeInInit()) {
+                vision.update();
+                telemetry.addData("target", vision.getTargetName());
+                telemetry.addData("target fresh", vision.hasFreshTarget());
+                telemetry.addData("bearing deg", String.format(Locale.US, "%.1f", vision.getBearingDeg()));
+                telemetry.addData("clusters seen", vision.getClusterNamesSeen());
+                telemetry.addData("camera exposure", vision.getExposureStatus());
+                telemetry.update();
+                sleep(20);
+            }
+
+            waitForStart();
+
+            turret.center();
+            phase = Phase.FIRE;
+            phaseTimer.reset();
+
             while (opModeIsActive()) {
                 switch (phase) {
                     case FIRE:
@@ -168,7 +170,7 @@ public class BiobuzzAuto extends LinearOpMode {
                 idle();
             }
         } finally {
-            // Stop everything even if the OpMode is stopped mid-phase.
+            // Stop everything even if the OpMode is stopped mid-phase or during init.
             driveController.drive(0.0, 0.0, 0.0);
             feeder.setVelocity(0.0);
             vision.close();
@@ -187,7 +189,10 @@ public class BiobuzzAuto extends LinearOpMode {
             double bearing = vision.getBearingDeg();
             double dist = vision.getHorizDistIn();
 
-            turret.aim(bearing);
+            // Only re-aim the turret when a fresh camera frame produced this target.
+            if (vision.isNewFrame()) {
+                turret.aim(bearing);
+            }
             shooter.setTargetRpm(shooter.rpmFor(dist, vision.getHeightIn()));
 
             // Half-angle of the basket opening as seen from the shooter, in degrees.

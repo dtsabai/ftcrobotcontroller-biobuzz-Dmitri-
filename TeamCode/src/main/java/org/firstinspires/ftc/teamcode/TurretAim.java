@@ -57,7 +57,7 @@ public class TurretAim {
 
         double kp = param("aim_kp");
         double maxStep = Math.abs(param("aim_max_step_deg"));
-        double dir = param("turret_dir");
+        double dir = param("turret_dir") >= 0 ? 1.0 : -1.0;
 
         double desiredStep = clamp(kp * filteredBearing, -maxStep, maxStep) * dir;
         double oldAngle = getAngleDeg();
@@ -81,8 +81,9 @@ public class TurretAim {
         double stick = clamp(stickValue, -1, 1);
         if (stick == 0) return;
 
+        double dir = param("turret_dir") >= 0 ? 1.0 : -1.0;
         double limit = Math.abs(param("turret_limit_deg"));
-        double targetAngle = clamp(getAngleDeg() + stick * param("turret_manual_dps") * dtSec, -limit, limit);
+        double targetAngle = clamp(getAngleDeg() + dir * stick * param("turret_manual_dps") * dtSec, -limit, limit);
         commit(targetAngle);
 
         settledFrames = 0;

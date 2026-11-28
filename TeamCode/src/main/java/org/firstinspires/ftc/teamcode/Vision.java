@@ -74,6 +74,10 @@ public class Vision {
     private double horizDistIn = 0;
     private double heightIn = 0;
 
+    // Frame tracking: update() runs faster than the camera, so only a changed frame refreshes the target.
+    private long lastFrameNanos = 0;
+    private boolean newFrame = false;
+
     private String clusterNamesSeen = "";
 
     /** Simple holder for one candidate target, extracted from a detection. */
@@ -82,6 +86,7 @@ public class Vision {
         double bearingDeg;
         double horizDistIn;
         double heightIn;
+        long frameNanos;
     }
 
     /**
@@ -141,10 +146,18 @@ public class Vision {
 
     /** Call once per loop. */
     public void update() {
+        newFrame = false;
         applyManualExposureIfReady();
         if (aprilTag == null) return;
 
         List<AprilTagDetection> detections = aprilTag.getDetections();
+
+        // The SDK returns the last frame's list again until the camera delivers a new one. Skip the
+        // whole selection (including hysteresis timing) for a repeated frame, so it is only evaluated
+        // once per camera frame and staleness keeps accruing if the camera freezes.
+        if (!detections.isEmpty() && detections.get(0).frameAcquisitionNanoTime == lastFrameNanos) {
+            return;
+        }
 
         List<Candidate> clusterCandidates = new ArrayList<>();
         List<Candidate> singleCandidates = new ArrayList<>();
@@ -253,6 +266,7 @@ public class Vision {
     private Candidate toCandidate(String name, AprilTagDetection d) {
         Candidate c = new Candidate();
         c.name = name;
+        c.frameNanos = d.frameAcquisitionNanoTime;
         c.bearingDeg = d.ftcPose.bearing;
         // Pitch-correct the camera-frame pose (x right, y forward, z up) by the camera tilt up.
         double theta = Math.toRadians(param(P_CAM_PITCH_UP, 0.0));
@@ -317,13 +331,26 @@ public class Vision {
         return current;
     }
 
+    /**
+     * Stores the chosen target only when it came from a new camera frame. A repeated frame changes
+     * nothing, so lastSeenMs keeps aging and hasFreshTarget() goes false if the camera freezes.
+     */
     private void acceptTarget(Candidate c) {
+        if (c.frameNanos == lastFrameNanos) return;
+        lastFrameNanos = c.frameNanos;
+        newFrame = true;
+
         targetName = c.name;
         bearingDeg = c.bearingDeg;
         horizDistIn = c.horizDistIn;
         heightIn = c.heightIn;
         haveTarget = true;
         lastSeenMs = clock.milliseconds();
+    }
+
+    /** True only on the update() call where a new camera frame produced the target. */
+    public boolean isNewFrame() {
+        return newFrame;
     }
 
     /**
@@ -349,8 +376,8 @@ public class Vision {
             if (exposureTimer.milliseconds() < 50) return;
 
             ExposureControl exposureControl = visionPortal.getCameraControl(ExposureControl.class);
-            long minExp = (long) exposureControl.getMinExposure(TimeUnit.MILLISECONDS) + 1;
-            long maxExp = (long) exposureControl.getMaxExposure(TimeUnit.MILLISECONDS);
+            long minExp = exposureControl.getMinExposure(TimeUnit.MILLISECONDS) + 1;
+            long maxExp = exposureControl.getMaxExposure(TimeUnit.MILLISECONDS);
             long wantExp = Math.round(param(P_EXPOSURE_MS, 5.0));
             exposureControl.setExposure(Math.max(minExp, Math.min(maxExp, wantExp)), TimeUnit.MILLISECONDS);
 

@@ -30,24 +30,18 @@ package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.hardware.rev.Rev9AxisImu;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.robotcore.external.hardware.camera.BuiltinCameraDirection;
-import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import org.firstinspires.ftc.vision.VisionPortal;
-import org.firstinspires.ftc.vision.apriltag.AprilTagGameDatabase;
-import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
-import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
-import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
 import com.qualcomm.robotcore.hardware.IMU;
 
 import com.qualcomm.robotcore.hardware.Servo;
@@ -67,8 +61,6 @@ import java.util.Arrays;
 
 import java.io.IOException;
 import java.util.Locale;
-
-import java.util.List;
 
 
 /*
@@ -139,9 +131,10 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
     MotorSpeedTracker shooterL_spt;
     MotorSpeedTracker shooterR_spt;
 
-    private static final boolean USE_WEBCAM = true;
-    private AprilTagProcessor aprilTag;
-    private VisionPortal visionPortal;
+    Vision vision;
+    TurretAim turret;
+    ShooterController shooter;
+    ElapsedTime loopTimer = new ElapsedTime();
 
     boolean doingOtosTest = false;
 
@@ -181,11 +174,15 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 
         turret0 = hardwareMap.get(Servo.class, "turret0");
 
+        for (LynxModule m : hardwareMap.getAll(LynxModule.class)) {
+            m.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+        }
+
         shooterL_spt = new MotorSpeedTracker(shooterL, 28);
         shooterR_spt = new MotorSpeedTracker(shooterR, 28);
 
         webTelemetryStreamer = new WebTelemetryStreamer(8886);
-        webTelemetryStreamer.setChannels(new ArrayList<String>(Arrays.asList("shooterR_speed", "shooterR_current", "shooterL_speed", "shooterL_current", "intake_speed", "intake_current", "feeder_speed", "feeder_current", "SPshooter_speed", "SPfeeder_speed", "SPintake_speed", "battery_voltage", "otos0_x", "otos0_y", "otos0_h", "shooterL_speed_eec", "shooterR_speed_eec", "speed_backleft", "speed_backright", "speed_frontleft", "speed_frontright")));
+        webTelemetryStreamer.setChannels(new ArrayList<String>(Arrays.asList("shooterR_speed", "shooterR_current", "shooterL_speed", "shooterL_current", "intake_speed", "intake_current", "feeder_speed", "feeder_current", "SPshooter_speed", "SPfeeder_speed", "SPintake_speed", "battery_voltage", "otos0_x", "otos0_y", "otos0_h", "shooterL_speed_eec", "shooterR_speed_eec", "speed_backleft", "speed_backright", "speed_frontleft", "speed_frontright", "tag_range", "tag_bearing", "tag_height", "aim_error", "turret_angle", "shooter_target_rpm", "shooter_ready", "vision_fps")));
         Thread webTelemetryStreamerThread = new Thread(webTelemetryStreamer);
         webTelemetryStreamerThread.start(); // start server
 
@@ -193,9 +190,9 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
         // webInterface.addParameter("shooter_power", 0.6);
         // webInterface.addParameter("feeder_power", 0.6); //0.4
 
-        webInterface.addParameter("shooter_speed", 1850, 5000);
         webInterface.addParameter("feeder_speed", 2500, 4000);
         webInterface.addParameter("intake_speed", 2500, 5000);
+        webInterface.addParameter("basket_half_width_in", 6, 24);
 
         webInterface.addParameter("Kp_drive", 0.01);
         webInterface.addParameter("Ki_drive", 0.00);
@@ -203,14 +200,7 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 
 
 
-        PIDFCoefficients defaults_shooter =((DcMotorEx) shooterL).getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
-
-        defaults_shooter.p = 90; // set default
-
-        webInterface.addParameter("Kp_shooter", defaults_shooter.p);
-        webInterface.addParameter("Ki_shooter", defaults_shooter.i);
-        webInterface.addParameter("Kd_shooter", defaults_shooter.d);
-        webInterface.addParameter("Kf_shooter", defaults_shooter.f);
+        // shooter_speed and Kp/Ki/Kd/Kf_shooter are registered by ShooterController
 
 
         // do not adjust these
@@ -253,6 +243,12 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 //        webInterface.addParameter("dbsizec", 0.3);
 //        webInterface.addParameter("dbdepthc", 0.3);
 
+        // Vision, TurretAim and ShooterController register web parameters, so build them before the server thread starts.
+        vision = new Vision();
+        vision.init(hardwareMap, webInterface);
+        turret = new TurretAim(turret0, webInterface);
+        shooter = new ShooterController((DcMotorEx) shooterL, (DcMotorEx) shooterR, webInterface);
+
         Thread webInterfaceThread = new Thread(webInterface);
         webInterfaceThread.start(); // start server
 
@@ -269,10 +265,7 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
         feeder.setDirection(DcMotor.Direction.FORWARD);
         feeder.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
-        shooterR.setDirection(DcMotor.Direction.FORWARD);
-        shooterR.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        shooterL.setDirection(DcMotor.Direction.REVERSE);
-        shooterL.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        // shooterL / shooterR direction and mode are set by ShooterController
 
         /*
         // We set the left motors in reverse which is needed for drive trains where the left
@@ -307,10 +300,16 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 //        imu.initialize(new IMU.Parameters(orientationOnRobot));
 
 
-        waitForStart();
-
         driveController = new DriveController(imu, frontRightDrive, frontLeftDrive, backLeftDrive, backRightDrive, new PIDController(0.02, 0.001, 0.001));//new PIDController(0.0, 0.0, 0.0));
         driveController.init();
+
+        // init loop: keep updating vision before Play so the camera's manual exposure gets applied
+        while (!isStarted() && !isStopRequested()) {
+            vision.update();
+            telemetry.addData("Vision", vision.hasFreshTarget() ? vision.getTargetName() : "no target");
+            telemetry.addData("Clusters seen", vision.getClusterNamesSeen());
+            telemetry.update();
+        }
 
 //        angles = imu.getRobotOrientation(AxesReference.INTRINSIC, AxesOrder.ZYX, AngleUnit.DEGREES);
 
@@ -322,15 +321,19 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 //        driveController.yawZero = 0.0 - angles.firstAngle;
 //        yawZero = 0.0 - angles.firstAngle;
 
-        initAprilTag();
-
         // i hate this
         aToggler.currentState = true;
+
+        turret.center();
+        loopTimer.reset();
 
         int loopcounter = 0;
         while (opModeIsActive()) {
             loop2(loopcounter++);
         }
+
+        vision.close();
+        shooter.stop();
 
         webInterface.stop();
 
@@ -347,8 +350,18 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
         return input ? 1.0 : 0.0;
     }
 
+    private String f0(double v) {
+        return String.format(Locale.US, "%.0f", v);
+    }
+
+    private String f1(double v) {
+        return String.format(Locale.US, "%.1f", v);
+    }
+
     public void loop2(int loopcounter) {
-        telemetry.addLine("Press A to reset Yaw");
+        telemetry.addLine("A (hold): auto aim + auto fire    RT (hold): manual feed    B: reverse feeder/intake");
+        telemetry.addLine("Back: shooter idle toggle    LB: intake    Dpad L/R or gamepad2 right stick X: turret");
+        telemetry.addLine("Dpad up: reset yaw    Dpad down: reset OTOS");
         telemetry.addLine("Hold left bumper to drive in robot relative");
         telemetry.addLine("The left joystick sets the robot direction");
         telemetry.addLine("Moving the right joystick left and right turns the robot");
@@ -390,23 +403,7 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 
 //        driveController.drivingPID.setDeadbandStuff(webInterface.getParameter("dbsizec"), webInterface.getParameter("dbdepthc"));
 
-        ((DcMotorEx) shooterL).setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER,
-                new PIDFCoefficients(
-                        webInterface.getParameter("Kp_shooter"),
-                        webInterface.getParameter("Ki_shooter"),
-                        webInterface.getParameter("Kd_shooter"),
-                        webInterface.getParameter("Kf_shooter")
-                )
-        );
-
-        ((DcMotorEx) shooterR).setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER,
-                new PIDFCoefficients(
-                        webInterface.getParameter("Kp_shooter"),
-                        webInterface.getParameter("Ki_shooter"),
-                        webInterface.getParameter("Kd_shooter"),
-                        webInterface.getParameter("Kf_shooter")
-                )
-        );
+        shooter.updatePidfIfChanged();
 
 //        System.out.print("hashfuaehwoigfheraoiwghioe: ");
 //        System.out.println(webInterface.getParameter("Kp_drive"));
@@ -439,9 +436,65 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 //        }
 
 
-        List<AprilTagDetection> currentDetections = aprilTag.getDetections();
-        telemetry.addData("# AprilTags Detected", currentDetections.size());
-        telemetry.addData("FPS: ", visionPortal.getFps());
+        // ---- vision, turret and shooter ----
+        double dt = loopTimer.seconds();
+        loopTimer.reset();
+
+        vision.update();
+        aToggler.update(gamepad1.back);
+
+        // manual turret: gamepad2 right stick X, or gamepad1 dpad left / right (not while auto fire A is held)
+        if (!gamepad1.a) {
+            if (Math.abs(gamepad2.right_stick_x) > 0.05) {
+                turret.manualNudge(gamepad2.right_stick_x, dt);
+            }
+            if (gamepad1.dpad_left) {
+                turret.manualNudge(+1, dt);
+            }
+            if (gamepad1.dpad_right) {
+                turret.manualNudge(-1, dt);
+            }
+        }
+
+        // auto fire: hold A
+        boolean autoFire = gamepad1.a;
+        boolean fresh = vision.hasFreshTarget();
+        double basketHalfWidthIn = webInterface.getParameter("basket_half_width_in");
+        double basketHalfAngleDeg = Math.toDegrees(Math.atan(basketHalfWidthIn / Math.max(vision.getHorizDistIn(), 1)));
+        boolean aimed = fresh && Math.abs(vision.getBearingDeg()) < basketHalfAngleDeg;
+        boolean ready = false;
+
+        if (autoFire) {
+            if (vision.hasFreshTarget()) {
+                if (vision.isNewFrame()) {
+                    turret.aim(vision.getBearingDeg());
+                }
+                shooter.setTargetRpm(shooter.rpmFor(vision.getHorizDistIn(), vision.getHeightIn()));
+            } else {
+                turret.hold();
+                shooter.setIdle(true);
+            }
+            ready = aimed && shooter.isAtSpeed() && turret.isSettled() && !turret.isAtLimit();
+        } else {
+            shooter.setIdle(aToggler.currentState);
+        }
+
+        // driver station telemetry
+        telemetry.addData("target", vision.getTargetName());
+        telemetry.addData("dist (in)", f1(vision.getHorizDistIn()));
+        telemetry.addData("height (in)", f1(vision.getHeightIn()));
+        telemetry.addData("bearing (deg)", f1(vision.getBearingDeg()));
+        telemetry.addData("age (ms)", f0(vision.getAgeMs()));
+        telemetry.addData("fps", f1(vision.getFps()));
+        telemetry.addData("clusters seen", vision.getClusterNamesSeen());
+        telemetry.addData("shooter target rpm", f0(shooter.getTargetRpm()));
+        telemetry.addData("shooter left rpm", f0(shooter.getLeftRpm()));
+        telemetry.addData("shooter right rpm", f0(shooter.getRightRpm()));
+        telemetry.addData("turret deg", f1(turret.getAngleDeg()));
+        telemetry.addData("flags", "fresh=" + fresh + " aimed=" + aimed
+                + " atSpeed=" + shooter.isAtSpeed() + " settled=" + turret.isSettled());
+        telemetry.addData("status", !autoFire ? "auto fire off (hold A)"
+                : (ready ? "READY" : (turret.isAtLimit() ? "TURN ROBOT - turret at limit" : "not ready")));
 
 
 
@@ -472,11 +525,6 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 //                    turret0.setPosition(npos);
 //            }
 //        } else {
-        if (true) {
-            // turret
-            double a = (double) (webInterface.getParameter("turretAngleRange") * gamepad1.right_stick_y);
-            turret0.setPosition((a + 1) / 2);
-        }
 
 
 //        for (AprilTagDetection detection : currentDetections) {
@@ -541,6 +589,16 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 //            webTelemetryStreamer.sendData("ratio_i", ratio);
 //            webTelemetryStreamer.sendData("rpm_back_i", rpm * ratio);
 
+            // vision / turret / shooter
+            webTelemetryStreamer.sendData("tag_range", vision.getHorizDistIn());
+            webTelemetryStreamer.sendData("tag_bearing", vision.getBearingDeg());
+            webTelemetryStreamer.sendData("tag_height", vision.getHeightIn());
+            webTelemetryStreamer.sendData("aim_error", vision.getBearingDeg());
+            webTelemetryStreamer.sendData("turret_angle", turret.getAngleDeg());
+            webTelemetryStreamer.sendData("shooter_target_rpm", shooter.getTargetRpm());
+            webTelemetryStreamer.sendData("shooter_ready", ready ? 1 : 0);
+            webTelemetryStreamer.sendData("vision_fps", vision.getFps());
+
             webTelemetryStreamer.sendUpdateFrame();
 
 
@@ -594,6 +652,8 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 //            imu.resetYaw();
 //        }
 
+        // disabled: drives robot autonomously to OTOS origin - unsafe in matches
+        /*
         if (gamepad1.x) {
             telemetry.addLine("otosTest");
 
@@ -606,15 +666,10 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
             double ySignal = otosYController.loop(otos0Pos.y);
             double rotationSignal = otosRotationController.loop(otos0Pos.h);
 
-//            webTelemetryStreamer.sendData("xSignal", xSignal);
-//            webTelemetryStreamer.sendData("ySignal", ySignal);
-//            webTelemetryStreamer.sendData("rotationSignal", rotationSignal);
-
             driveController.driveFieldRelative(-ySignal, -xSignal, rotationSignal);
-        } else {
-            driveController.driveFieldRelative(jsrc(gamepad1.left_stick_y), -jsrc(gamepad1.left_stick_x), -jsrc(gamepad1.right_stick_x));
-//            driveController.drive(jsrc(gamepad1.left_stick_y), -jsrc(gamepad1.left_stick_x), -jsrc(gamepad1.right_stick_x));
         }
+        */
+        driveController.driveFieldRelative(jsrc(gamepad1.left_stick_y), -jsrc(gamepad1.left_stick_x), -jsrc(gamepad1.right_stick_x));
 
         yToggler.update(gamepad1.y);
 
@@ -669,7 +724,6 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 
 
 //        aToggler.update(gamepad1.a);
-        aToggler.update(gamepad1.back);
 //        bToggler.update(gamepad1.left_bumper);
 
 
@@ -681,21 +735,15 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
         double restPowerLevel = 1.9; // 1.9
 
 
-        double shooter_speed = webInterface.getParameter("shooter_speed");
-
-
-        int hardcoded_ticks_per_revolution = 28;
-
         double reversalSignal = 1 - (2 * boolToDoubleBecauseItWontCast(gamepad1.b));
 
-        // y apirltag thign
-
         ((DcMotorEx) intake).setVelocity(reversalSignal * boolToDoubleBecauseItWontCast(gamepad1.left_bumper) * webInterface.getParameter("intake_speed"));
-        ((DcMotorEx) feeder).setVelocity(-reversalSignal * boolToDoubleBecauseItWontCast(gamepad1.a) * webInterface.getParameter("feeder_speed"));
 
-        double shooterSpeed = boolToDoubleBecauseItWontCast(aToggler.currentState) * shooter_speed * hardcoded_ticks_per_revolution / 60.0;
-        ((DcMotorEx) shooterR).setVelocity(shooterSpeed);
-        ((DcMotorEx) shooterL).setVelocity(shooterSpeed);
+        // feeder: auto fire feeds only when ready, otherwise RT feeds manually.
+        // B reversal does not apply to the feeder while A is held.
+        double feederGate = autoFire ? (ready ? 1.0 : 0.0) : boolToDoubleBecauseItWontCast(gamepad1.right_trigger > 0.5);
+        double feederDirection = autoFire ? 1.0 : reversalSignal;
+        ((DcMotorEx) feeder).setVelocity(-feederDirection * feederGate * webInterface.getParameter("feeder_speed"));
 
         
         otosXController.setCoefs(
@@ -747,35 +795,6 @@ public class SVPUtiliserCeModeTeleop extends LinearOpMode {
 //        gamepad2.resetEdgeDetection();
         gamepad1.resetEdgeDetection(); // used to toggle otos test thing
         telemetry.update();
-    }
-
-    private void initAprilTag() {
-//        AprilTagLibrary.Builder myLibraryBuilder = new AprilTagLibrary.Builder();
-//        myLibraryBuilder.addTag(21, "21", 6.5, DistanceUnit.INCH);
-//        myLibraryBuilder.addTag(24, "24", 6.5, DistanceUnit.INCH);
-//        myLibraryBuilder.addTag(11, "11", 6.5, DistanceUnit.INCH);
-//        myLibraryBuilder.addTag(19, "21", 6.5, DistanceUnit.INCH);
-//        myLibraryBuilder.addTag(20, "24", 6.5, DistanceUnit.INCH);
-//
-//        AprilTagLibrary myCustomLibrary = myLibraryBuilder.build();
-//        aprilTag = new AprilTagProcessor.Builder().setTagLibrary(myCustomLibrary).build();
-
-        AprilTagProcessor aprilTag = new AprilTagProcessor.Builder()
-                .setTagLibrary(
-                        AprilTagGameDatabase.getBioBuzzTagLibrary()
-                )
-                .build();
-
-
-        VisionPortal.Builder builder = new VisionPortal.Builder();
-        if (USE_WEBCAM) {
-            builder.setCamera(hardwareMap.get(WebcamName.class, "Webcam 1"));
-        } else {
-            builder.setCamera(BuiltinCameraDirection.BACK);
-        }
-
-        builder.addProcessor(aprilTag);
-        visionPortal = builder.build();
     }
 
     String formatAngle(AngleUnit angleUnit, double angle) {
