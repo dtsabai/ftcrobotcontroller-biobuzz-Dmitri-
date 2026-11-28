@@ -18,6 +18,11 @@ import java.io.IOException;
 import java.util.Locale;
 import java.util.function.BiFunction;
 
+/**
+ * @deprecated Uses stale hardware names (shooter, feeder2, external_imu) and has no vision or
+ * auto-fire. Use {@link BiobuzzAuto} ("BIOBUZZ Auto Shoot") instead. Kept only for reference.
+ */
+@Deprecated
 public class BasicAutoClass {
 
     DcMotor frontLeftDrive;

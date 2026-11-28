@@ -76,7 +76,7 @@ public class DriveController {
         ((DcMotorEx) frontLeftDrive).setPIDFCoefficients(DcMotor.RunMode.RUN_TO_POSITION, coefs);
         ((DcMotorEx) frontRightDrive).setPIDFCoefficients(DcMotor.RunMode.RUN_TO_POSITION, coefs);
         ((DcMotorEx) backLeftDrive).setPIDFCoefficients(DcMotor.RunMode.RUN_TO_POSITION, coefs);
-        ((DcMotorEx) backLeftDrive).setPIDFCoefficients(DcMotor.RunMode.RUN_TO_POSITION, coefs);
+        ((DcMotorEx) backRightDrive).setPIDFCoefficients(DcMotor.RunMode.RUN_TO_POSITION, coefs);
 
 
     }
@@ -171,14 +171,7 @@ public class DriveController {
         // speed.
         double coef = 900.0; // todo: set this to the swyft motor's maximum speed
 
-        frontLeftDrive.setPower(1.0);
-        frontRightDrive.setPower(1.0);
-        backLeftDrive.setPower(1.0);
-        backRightDrive.setPower(1.0);
-
-        int euc = (int) (coef * maxSpeed * (frontLeftPower / maxPower));
 //        System.out.print("test: ");
-//        System.out.println(euc);
 //        System.out.println(frontLeftPower);
 //        System.out.println(forward);
 
@@ -188,9 +181,15 @@ public class DriveController {
         backLeftDrive.setTargetPosition(backLeftDrive.getCurrentPosition() + (int) (coef * maxSpeed * (backLeftPower / maxPower)));
         backRightDrive.setTargetPosition(backRightDrive.getCurrentPosition() + (int) (coef * maxSpeed * (backRightPower / maxPower)));
 
-        frontLeftDrive.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        frontRightDrive.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        backLeftDrive.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        backRightDrive.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        // Targets must be set before switching into RUN_TO_POSITION
+        if (frontLeftDrive.getMode() != DcMotor.RunMode.RUN_TO_POSITION) frontLeftDrive.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        if (frontRightDrive.getMode() != DcMotor.RunMode.RUN_TO_POSITION) frontRightDrive.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        if (backLeftDrive.getMode() != DcMotor.RunMode.RUN_TO_POSITION) backLeftDrive.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        if (backRightDrive.getMode() != DcMotor.RunMode.RUN_TO_POSITION) backRightDrive.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+
+        frontLeftDrive.setPower(1.0);
+        frontRightDrive.setPower(1.0);
+        backLeftDrive.setPower(1.0);
+        backRightDrive.setPower(1.0);
     }
 }
